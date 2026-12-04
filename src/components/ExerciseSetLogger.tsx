@@ -4,11 +4,13 @@ import { createClient } from "@/lib/supabase/client";
 import {
   exerciseKey,
   type ExerciseEntry,
+  type ExerciseDefinition,
   type PreviousExercise,
 } from "@/lib/exercise-logging";
 import { ExerciseHelp } from "./ExerciseHelp";
 import { timeText } from "@/lib/training";
 import { workingSets } from "@/lib/workout-performance";
+import { prescribedSummary, newWorkingSet, prependWarmup, warmupsFirst } from '@/lib/exercise-prescription';
 export function ExerciseSetLogger({
   entries,
   onChange,
@@ -18,6 +20,8 @@ export function ExerciseSetLogger({
   collapsible = false,
   groupLabels = {},
   instructions = {},
+  definitions = [],
+  recommendations = {},
 }: {
   entries: ExerciseEntry[];
   onChange: (entries: ExerciseEntry[]) => void;
@@ -27,6 +31,8 @@ export function ExerciseSetLogger({
   collapsible?: boolean;
   groupLabels?: Record<string, string>;
   instructions?: Record<string, string>;
+  definitions?: ExerciseDefinition[];
+  recommendations?: Record<string, { text: string; basis: string } | undefined>;
 }) {
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
   const [previous, setPrevious] = useState<PreviousExercise[]>([]);
@@ -67,7 +73,7 @@ export function ExerciseSetLogger({
         <p className="text-xs text-zinc-400">
           Use one card per exercise. Add each additional set with + Add set
           inside that card, including ramped loads. Blank values stay blank. Use
-          the same exercise name to find previous performance. These entries do
+          the same exercise name to find previous performance. These entries
           can suggest a progression baseline when completed working sets meet the prescribed reps. Warm-up logging is optional.
         </p>
       </div>}
@@ -77,6 +83,10 @@ export function ExerciseSetLogger({
         </p>
       )}
       {entries.map((e, i) => {
+        const definition = definitions.find(d => d.id === e.id || exerciseKey(d.label) === exerciseKey(e.label));
+        const detail = definition?.instructions || instructions[e.id];
+        const recommendation = recommendations[definition?.id || e.id];
+        const orderedSets = warmupsFirst(e.sets);
         const isCollapsed = collapsible && !!collapsed[e.id];
         const last = previous.find((p) => p.label_key === exerciseKey(e.label));
         return (
@@ -88,7 +98,10 @@ export function ExerciseSetLogger({
             {!isCollapsed && groupLabels[e.id] && <p className="ss-label text-orange-300">{groupLabels[e.id]}</p>}
             {(compact || collapsible) && <div className="flex items-start justify-between gap-2"><h3 className="text-xl font-bold">{e.label || "New exercise"}</h3>{isCollapsed ? <button type="button" aria-expanded={false} aria-label={`Expand exercise: ${e.label}`} className="ss-secondary text-orange-300" onClick={() => setCollapsed(old => ({ ...old, [e.id]: false }))}>Expand exercise</button> : compact && <ExerciseHelp label={e.label} />}</div>}
             <div hidden={isCollapsed} className="space-y-3">
-            {compact && instructions[e.id] && <p className="text-sm text-zinc-400">{instructions[e.id]}</p>}
+            {definition && <p className="text-sm font-semibold text-amber-200">Prescribed: {prescribedSummary(definition)}</p>}
+            {definition?.reps != null && <p className="text-sm text-zinc-300">Working-set reps start at the prescribed target. Adjust to what you completed and check Done after each set.</p>}
+            {detail && <p className="whitespace-pre-wrap text-sm leading-relaxed text-zinc-200">{detail}</p>}
+            {recommendation && <div className="border-l-2 border-orange-500 pl-3 text-sm"><p className="font-semibold text-orange-300">Suggested target: {recommendation.text}</p>{recommendation.basis && <p className="text-zinc-200">{recommendation.basis}</p>}</div>}
             <details open={compact ? undefined : true}><summary className={compact ? "cursor-pointer text-xs text-orange-300 min-h-11 py-3" : "hidden"}>Edit exercise / unit</summary>
             <div className="flex gap-2">
               <label className="flex-1 text-xs">
@@ -155,12 +168,13 @@ export function ExerciseSetLogger({
                 </p>
               )
             )}
-            {e.sets.map((s, n) => (
+            <div className="border-b border-zinc-700 pb-3"><p className="mb-2 text-sm text-zinc-200">Warm-up (optional)</p><button type="button" className="ss-secondary text-amber-200" disabled={e.sets.length >= 50} onClick={() => patch(i, { sets: prependWarmup(e.sets) })}>+ Add warm-up set</button></div>
+            {orderedSets.map((s, n) => (
               <div
                 key={n}
                 className="grid grid-cols-[2.75rem_1fr_1fr_1fr_2rem] items-end gap-1 sm:gap-2"
               >
-                <button type="button" className="min-h-11 rounded border border-zinc-600 text-sm text-amber-200" aria-pressed={s.set_type === 'warmup'} aria-label={`${e.label} row ${n + 1}: ${s.set_type === 'warmup' ? 'warm-up, change to working set' : 'working set, change to warm-up'}`} onClick={() => patch(i, { sets: e.sets.map((t, j) => j === n ? { ...t, set_type: t.set_type === 'warmup' ? 'working' : 'warmup' } : t) })}>{s.set_type === 'warmup' ? 'W' : e.sets.slice(0, n + 1).filter(t => t.set_type !== 'warmup').length}</button>
+                <button type="button" className="min-h-11 rounded border border-zinc-600 text-sm text-amber-200" aria-pressed={s.set_type === 'warmup'} aria-label={`${e.label} row ${n + 1}: ${s.set_type === 'warmup' ? 'warm-up, change to working set' : 'working set, change to warm-up'}`} onClick={() => patch(i, { sets: warmupsFirst(orderedSets.map((t, j) => j === n ? { ...t, set_type: t.set_type === 'warmup' ? 'working' : 'warmup' } : t)) })}>{s.set_type === 'warmup' ? 'W' : orderedSets.slice(0, n + 1).filter(t => t.set_type !== 'warmup').length}</button>
                 {(["reps", "weight", "rpe"] as const).map((k) => (
                   <label key={k} className="text-xs">
                     {k === "weight" ? e.unit : k === "rpe" ? "RPE" : "Reps"}
@@ -174,7 +188,7 @@ export function ExerciseSetLogger({
                       value={s[k] ?? ""}
                       onChange={(v) =>
                         patch(i, {
-                          sets: e.sets.map((t, j) =>
+                          sets: orderedSets.map((t, j) =>
                             j === n
                               ? {
                                   ...t,
@@ -199,7 +213,7 @@ export function ExerciseSetLogger({
                     checked={s.completed}
                     onChange={(v) =>
                       patch(i, {
-                        sets: e.sets.map((t, j) =>
+                        sets: orderedSets.map((t, j) =>
                           j === n ? { ...t, completed: v.target.checked } : t,
                         ),
                       })
@@ -209,7 +223,6 @@ export function ExerciseSetLogger({
               </div>
             ))}
             <div className="flex flex-wrap items-center gap-2">
-              <button type="button" className="ss-secondary text-amber-200" disabled={e.sets.length >= 50} onClick={() => patch(i, { sets: [...e.sets, { set_type: 'warmup', reps: null, weight: null, rpe: null, completed: false }] })}>+ Add warm-up set</button>
               <button
                 type="button"
                 className="inline-flex min-h-11 items-center justify-center rounded-lg border border-orange-500/70 bg-orange-500/15 px-5 py-3 text-sm font-semibold text-orange-300 hover:bg-orange-500/25 focus-visible:outline focus-visible:outline-2 focus-visible:outline-orange-400 disabled:opacity-40"
@@ -217,8 +230,8 @@ export function ExerciseSetLogger({
                 onClick={() =>
                   patch(i, {
                     sets: [
-                      ...e.sets,
-                      { set_type: 'working', reps: null, weight: null, rpe: null, completed: false },
+                      ...orderedSets,
+                      newWorkingSet(definition?.reps ?? null),
                     ],
                   })
                 }
@@ -229,7 +242,7 @@ export function ExerciseSetLogger({
                 <button
                   type="button"
                   className="min-h-11 rounded-lg px-3 py-2 text-sm text-zinc-400 hover:text-white"
-                  onClick={() => patch(i, { sets: e.sets.slice(0, -1) })}
+                  onClick={() => patch(i, { sets: orderedSets.slice(0, -1) })}
                 >
                   Remove last set
                 </button>

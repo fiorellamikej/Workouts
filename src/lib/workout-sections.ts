@@ -1,5 +1,6 @@
 import { definitionsFromText, exerciseKey, type ExerciseDefinition } from './exercise-logging'
 import type { Prescription } from './training'
+import { resolveExercisePrescription } from './exercise-prescription'
 
 export type WorkoutSection = { id: string; title: string; instructions: string; exercises: ExerciseDefinition[]; rules: Prescription[]; equipment: string[] }
 const heading = /^(?:#{1,3}\s*|(?:[A-D]|\d{1,2})[.)]\s*)?((?:movement prep|warm[ -]?up|strength(?:\s*(?:&|and)\s*skill)?|skill(?: work)?|conditioning|metcon|stamina|recovery(?: protocol)?|cool[ -]?down|main (?:work|workout)|accessory(?: work)?|finisher))\b[^\n]*$/i
@@ -31,7 +32,7 @@ export function workoutSections(description: string | null, exercises: ExerciseD
   }
   return sections.map(s => {
     const explicit = s.instructions.match(/^\s*equipment\s*:\s*(.+)$/im)?.[1]
-    return { ...s, instructions: s.instructions.trim(), equipment: explicit ? explicit.split(/[,;|]/).map(v => v.trim()).filter(Boolean) : equipment }
+    return { ...s, exercises: s.exercises.map(e => resolveExercisePrescription(e, s.rules, s.instructions, s.exercises.map(d => d.label))), instructions: s.instructions.trim(), equipment: explicit ? explicit.split(/[,;|]/).map(v => v.trim()).filter(Boolean) : equipment }
   })
 }
 export function supersetGroups(section: WorkoutSection) {

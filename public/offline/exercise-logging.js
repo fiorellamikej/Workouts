@@ -89,27 +89,36 @@ export function validateEntries(entries) {
     }
     return null;
 }
+// Preserve ranges, distances, durations, tempo and effort cues as written. Only
+// an unambiguous fixed rep count may seed the editable actual-reps field.
+export function fixedRepsFromText(text) {
+    const volume = text.match(/\b\d+\s*[x×]\s*(\d+)(.*)/i);
+    if (!volume)
+        return null;
+    if (/^\s*(?:(?:[-–\u2014]|to|\/|,)\s*\d|:|[\"′″']|(?:m|km|mi|met(?:er|re)s?|s|sec(?:ond)?s?|min(?:ute)?s?)\b)/i.test(volume[2]))
+        return null;
+    const reps = Number(volume[1]);
+    return Number.isInteger(reps) && reps > 0 && reps <= 10000 ? reps : null;
+}
 // Conservative preparation for older text-only programs. Alternatives remain manual.
 export function definitionsFromText(description) {
     if (!description || /OPTION\s+[A-Z]\s*[\u2014–-]/i.test(description))
         return [];
     const rows = [];
-    for (const line of description.split("\n")) {
-        const row = line.match(/^\s*(\d+)\.\s+(.+?)\s+[–\u2014-]\s+(.+)$/);
+    for (const line of description.split(/\n|;\s*|(?<=[.!?])\s+(?=[A-Z])/)) {
+        const row = line.match(/^\s*(?:(?:\d+\.|[A-Za-z]\d[.)]?)\s+)?(.+?)\s*(?:[–\u2014:-]\s*|\s+)(\d+\s*[×x]\s*\d+.*)$/);
         if (!row)
             continue;
-        const volume = row[3].match(/(?:^|\s)(\d+)\s*[×x]\s*(\d+)(?:\s*[–-]\s*(\d+))?/);
-        if (!volume)
-            continue;
-        const sets = Number(volume[1]);
-        if (sets < 1 || sets > 50 || row[2].length > 100)
+        const label = row[1].trim();
+        const sets = Number(row[2].match(/^\d+/)[0]);
+        if (sets < 1 || sets > 50 || label.length > 100 || /^(?:complete|perform|repeat|do|use)\b/i.test(label))
             continue;
         rows.push({
-            id: `text-${row[1]}`,
-            label: row[2].trim(),
+            id: `text-${rows.length + 1}`,
+            label,
             sets,
-            reps: volume[3] ? null : Number(volume[2]),
-            instructions: row[3].slice(0, 1000),
+            reps: fixedRepsFromText(row[2]),
+            instructions: row[2].slice(0, 1000),
         });
     }
     if (new Set(rows.map((r) => exerciseKey(r.label))).size !== rows.length)

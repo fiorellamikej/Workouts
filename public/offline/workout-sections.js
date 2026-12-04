@@ -1,4 +1,5 @@
 import { definitionsFromText, exerciseKey } from './exercise-logging.js';
+import { resolveExercisePrescription } from './exercise-prescription.js';
 const heading = /^(?:#{1,3}\s*|(?:[A-D]|\d{1,2})[.)]\s*)?((?:movement prep|warm[ -]?up|strength(?:\s*(?:&|and)\s*skill)?|skill(?: work)?|conditioning|metcon|stamina|recovery(?: protocol)?|cool[ -]?down|main (?:work|workout)|accessory(?: work)?|finisher))\b[^\n]*$/i;
 export function workoutSections(description, exercises = [], rules = [], equipment = []) {
     const lines = (description || '').split('\n');
@@ -37,7 +38,7 @@ export function workoutSections(description, exercises = [], rules = [], equipme
     }
     return sections.map(s => {
         const explicit = s.instructions.match(/^\s*equipment\s*:\s*(.+)$/im)?.[1];
-        return { ...s, instructions: s.instructions.trim(), equipment: explicit ? explicit.split(/[,;|]/).map(v => v.trim()).filter(Boolean) : equipment };
+        return { ...s, exercises: s.exercises.map(e => resolveExercisePrescription(e, s.rules, s.instructions, s.exercises.map(d => d.label))), instructions: s.instructions.trim(), equipment: explicit ? explicit.split(/[,;|]/).map(v => v.trim()).filter(Boolean) : equipment };
     });
 }
 export function supersetGroups(section) {

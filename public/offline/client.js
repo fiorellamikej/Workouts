@@ -1,4 +1,5 @@
 import { allLocal, getLocal, putLocal, deleteLocal, offlineUser, setOfflineUser, syncQueue } from './offline-store.js';
+import { createPrescribedEntry, newWorkingSet, prescribedSummary, warmupsFirst, prependWarmup, restoreLegacyDefaults } from './exercise-prescription.js';
 import { workoutSections } from './workout-sections.js';
 import { exerciseKey, validateEntries } from './exercise-logging.js';
 import { suggestion, parseDuration, RECORDS } from './training.js';
@@ -141,13 +142,16 @@ async function openWorkout(session) {
     const local = await getLocal('drafts', draftId);
     const seen = new Set();
     const state = local?.offlineState || {
-        entries: existing?.exercise_entries?.length ? structuredClone(existing.exercise_entries) : sections.flatMap(s => s.exercises).filter(e => { const key = exerciseKey(e.label); if (seen.has(key))
-            return false; seen.add(key); return true; }).map(e => ({ id: e.id, label: e.label, unit: rules.find(r => exerciseKey(r.label) === exerciseKey(e.label))?.unit || 'lb', sets: Array.from({ length: e.sets }, () => ({ reps: null, weight: null, rpe: null, completed: false })) })),
+        entries: existing?.exercise_entries?.length ? structuredClone(existing.exercise_entries).map(e => ({ ...e, sets: warmupsFirst(e.sets) })) : sections.flatMap(s => s.exercises).filter(e => { const key = exerciseKey(e.label); if (seen.has(key))
+            return false; seen.add(key); return true; }).map(e => createPrescribedEntry(e, rules.find(r => exerciseKey(r.label) === exerciseKey(e.label))?.unit || 'lb')),
         section: 0, logs: {}, notes: existing?.notes || '', time: existing?.completion_time_seconds ? `${Math.floor(existing.completion_time_seconds / 60)}:${String(existing.completion_time_seconds % 60).padStart(2, '0')}` : '', rounds: existing?.rounds != null ? String(existing.rounds) : '', extra: existing?.extra_reps != null ? String(existing.extra_reps) : '', rx: existing?.is_rx || false, checkpoints: {},
     };
     const pending = (await allLocal('queue')).find(r => r.userId === userId && r.draftId === draftId);
     if (pending)
         state.finalOperation = pending.id;
+    if (!existing && !pending && !state.finalOperation && !state.prescriptionDefaultsVersion)
+        state.entries = restoreLegacyDefaults(state.entries, sections.flatMap(s => s.exercises));
+    state.prescriptionDefaultsVersion = 1;
     function persist() {
         const snapshot = structuredClone(state);
         writeChain = writeChain.catch(() => { }).then(() => putLocal('drafts', { id: draftId, userId, updatedAt: new Date().toISOString(), title: session.title, offlineState: snapshot })).then(() => say('Saved on this device.')).catch(e => { say(e.message); throw e; });
@@ -243,6 +247,13 @@ async function openWorkout(session) {
         state.entries.filter(e => section.exercises.some(x => exerciseKey(x.label) === exerciseKey(e.label))).forEach(entry => {
             const panel = node('section', '', 'panel');
             panel.append(node('h3', entry.label));
+            const definition = section.exercises.find(e => e.id === entry.id || exerciseKey(e.label) === exerciseKey(entry.label));
+            if (definition) {
+                panel.append(node('p', `Prescribed: ${prescribedSummary(definition)}`, 'gold'));
+                if (definition.instructions)
+                    panel.append(node('pre', definition.instructions));
+            }
+            entry.sets = warmupsFirst(entry.sets);
             const previous = currentPack.history.find(h => h.label_key === exerciseKey(entry.label));
             if (previous)
                 panel.append(node('p', `Last time: ${historySummary(previous)} · ${new Date(previous.completed_at).toLocaleDateString()}`, 'history'));
@@ -253,13 +264,19 @@ async function openWorkout(session) {
                 const prescribed = suggestion(rule, currentPack.records, currentPack.logs.filter(l => earlierResults.has(l.result_id)));
                 panel.append(node('p', `${rule.sets} × ${rule.reps} · ${prescribed.text}`, 'gold'), node('p', prescribed.basis || 'Add your reference PR online, or choose your weight manually.', 'sub'));
             }
+            const warmups = node('div', '', 'actions');
+            warmups.append(node('span', 'Warm-up (optional)'));
+            const addWarmup = button('+ Add warm-up set', () => { entry.sets = prependWarmup(entry.sets); persist(); render(); });
+            addWarmup.disabled = entry.sets.length >= 50;
+            warmups.append(addWarmup);
+            panel.append(warmups);
             const columns = node('div', '', 'columns');
             ['Set', 'Reps', entry.unit, 'RPE', 'Done'].forEach(text => columns.append(node('span', text)));
             panel.append(columns);
             let count = 0;
             entry.sets.forEach((set, n) => {
                 const row = node('div', '', 'row');
-                row.append(button(set.set_type === 'warmup' ? 'W' : String(++count), () => { set.set_type = set.set_type === 'warmup' ? 'working' : 'warmup'; persist(); render(); }));
+                row.append(button(set.set_type === 'warmup' ? 'W' : String(++count), () => { set.set_type = set.set_type === 'warmup' ? 'working' : 'warmup'; entry.sets = warmupsFirst(entry.sets); persist(); render(); }));
                 ['reps', 'weight', 'rpe'].forEach(key => {
                     const input = node('input');
                     input.type = 'number';
@@ -281,7 +298,9 @@ async function openWorkout(session) {
                 panel.append(row);
             });
             const actions = node('div', '', 'actions');
-            ['working', 'warmup'].forEach(type => { const b = button(type === 'warmup' ? '+ Add warm-up set' : '+ Add set', () => { entry.sets.push({ set_type: type, reps: null, weight: null, rpe: null, completed: false }); persist(); render(); }); b.disabled = entry.sets.length >= 50; actions.append(b); });
+            const addSet = button('+ Add set', () => { entry.sets.push(newWorkingSet(definition?.reps ?? null)); persist(); render(); });
+            addSet.disabled = entry.sets.length >= 50;
+            actions.append(addSet);
             if (entry.sets.length > 1)
                 actions.append(button('Remove last set', () => { entry.sets.pop(); persist(); render(); }));
             panel.append(actions);

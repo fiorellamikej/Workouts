@@ -192,7 +192,7 @@ export function LogPlanResultForm({
                           d.label.trim().toLowerCase(),
                     )?.unit || "lb",
                   sets: Array.from({ length: d.sets }, () => ({
-                    reps: null,
+                    reps: d.reps,
                     weight: null,
                     rpe: null,
                     completed: false,
@@ -263,6 +263,7 @@ export function LogPlanResultForm({
       <ExerciseSetLogger
         entries={entries}
         onChange={setEntries}
+        definitions={exercises.length ? exercises : rules.map(r => ({ id: r.id, label: r.label, sets: r.sets, reps: r.reps }))}
         excludeResultId={existing?.id}
         disabled={busy}
       />

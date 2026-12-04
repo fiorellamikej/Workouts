@@ -1,7 +1,7 @@
 /* Only public offline-shell assets are cached. No authenticated HTML, API responses,
    Supabase responses, videos, or staff pages enter this cache. */
-const CACHE = 'ss-offline-shell-v1';
-const ASSETS = ['/offline.html','/offline-workout.css','/offline/client.js','/offline/offline-store.js','/offline/training.js','/offline/exercise-logging.js','/offline/workout-performance.js','/offline/workout-sections.js'];
+const CACHE = 'ss-offline-shell-v2';
+const ASSETS = ['/offline.html','/offline-workout.css','/offline/client.js','/offline/offline-store.js','/offline/training.js','/offline/exercise-logging.js','/offline/exercise-prescription.js','/offline/workout-performance.js','/offline/workout-sections.js'];
 self.addEventListener('install', event => { event.waitUntil(caches.open(CACHE).then(cache => cache.addAll(ASSETS)).then(() => self.skipWaiting())); });
 self.addEventListener('activate', event => { event.waitUntil(caches.keys().then(keys => Promise.all(keys.filter(key => key.startsWith('ss-offline-shell-') && key !== CACHE).map(key => caches.delete(key)))).then(() => self.clients.claim())); });
 self.addEventListener('fetch', event => {

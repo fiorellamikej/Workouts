@@ -1,6 +1,6 @@
 import fs from 'node:fs/promises';
 import ts from 'typescript';
-const files = { 'src/offline/client.ts': 'client', 'src/lib/offline-store.ts': 'offline-store', 'src/lib/training.ts': 'training', 'src/lib/exercise-logging.ts': 'exercise-logging', 'src/lib/workout-performance.ts': 'workout-performance', 'src/lib/workout-sections.ts': 'workout-sections' };
+const files = { 'src/offline/client.ts': 'client', 'src/lib/offline-store.ts': 'offline-store', 'src/lib/training.ts': 'training', 'src/lib/exercise-logging.ts': 'exercise-logging', 'src/lib/exercise-prescription.ts': 'exercise-prescription', 'src/lib/workout-performance.ts': 'workout-performance', 'src/lib/workout-sections.ts': 'workout-sections' };
 await fs.mkdir('public/offline', { recursive: true });
 for (const [source, target] of Object.entries(files)) {
   const input = await fs.readFile(source, 'utf8');

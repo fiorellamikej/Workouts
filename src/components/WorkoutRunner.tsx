@@ -8,6 +8,7 @@ import { entriesForSave, exerciseKey, validateEntries, type ExerciseEntry } from
 import { parseDuration, RECORDS, timeText, type ExerciseLog } from '@/lib/training'
 import { supersetGroups, type WorkoutSection } from '@/lib/workout-sections'
 import { loadingGuidance } from '@/lib/loading-guidance'
+import { createPrescribedEntry, warmupsFirst, restoreLegacyDefaults } from '@/lib/exercise-prescription'
 import { ExerciseSetLogger } from './ExerciseSetLogger'
 import { ExerciseHelp } from './ExerciseHelp'
 import { RestTimer } from './RestTimer'
@@ -37,9 +38,9 @@ export function WorkoutRunner({ title, subtitle, sections, equipment = [], notes
   const [weight, setWeight] = useState(existing?.weight_used || ''), [note, setNote] = useState(existing?.notes || ''), [rx, setRx] = useState(existing?.is_rx || false)
   const [logs, setLogs] = useState<Record<string, { value: string; outcome: Outcome }>>(Object.fromEntries(existingLogs.map(l => [l.prescription_id, { value: l.unit === 'seconds' ? timeText(Number(l.value)) : String(l.value), outcome: l.outcome }])))
   const [entries, setEntries] = useState<ExerciseEntry[]>(() => {
-    if (existing?.exercise_entries?.length) return structuredClone(existing.exercise_entries)
+    if (existing?.exercise_entries?.length) return structuredClone(existing.exercise_entries).map(e => ({ ...e, sets: warmupsFirst(e.sets) }))
     const seen = new Set<string>()
-    return sections.flatMap(s => s.exercises).filter(d => { const key = exerciseKey(d.label); if (seen.has(key)) return false; seen.add(key); return true }).map(d => ({ id: d.id, label: d.label, unit: sections.flatMap(s => s.rules).find(r => r.id === d.id || exerciseKey(r.label) === exerciseKey(d.label))?.unit || 'lb', sets: Array.from({ length: d.sets }, () => ({ reps: null, weight: null, rpe: null, completed: false })) }))
+    return sections.flatMap(s => s.exercises).filter(d => { const key = exerciseKey(d.label); if (seen.has(key)) return false; seen.add(key); return true }).map(d => createPrescribedEntry(d, sections.flatMap(s => s.rules).find(r => r.id === d.id || exerciseKey(r.label) === exerciseKey(d.label))?.unit || 'lb'))
   })
   const [entrySections, setEntrySections] = useState<Record<string, string>>(() => Object.fromEntries((existing?.exercise_entries || sections.flatMap(s => s.exercises)).map(e => [e.id, sections.find(s => s.exercises.some(d => d.id === e.id || exerciseKey(d.label) === exerciseKey(e.label)))?.id || sections[0].id])))
   const [userId, setUserId] = useState(''), [ready, setReady] = useState(false), [deviceStatus, setDeviceStatus] = useState('Checking device storage...')
@@ -59,8 +60,8 @@ export function WorkoutRunner({ title, subtitle, sections, equipment = [], notes
         const key = `${user.id}:${target.kind}:${target.kind === 'plan' ? `${target.sessionId}:${target.attempt}` : target.workoutId}:${existing?.id || 'new'}:${existing?.revision || 0}`
         const draft = await getLocal('drafts', key)
         if (draft && active) {
-          const saved = draft.state as { entries: ExerciseEntry[]; logs: typeof logs; visited: typeof visited; index: number; stage: typeof stage; entrySections: typeof entrySections; mode: typeof mode; time: string; rounds: string; extra: string; weight: string; note: string; rx: boolean; timerBase: number; timerStarted: number; running: boolean; checkpoints?: typeof checkpoints.current; finalOperation?: string }
-          setEntries(saved.entries); setLogs(saved.logs); setVisited(saved.visited); setIndex(Math.min(saved.index, sections.length - 1)); setStage(saved.stage); setEntrySections(saved.entrySections); setMode(saved.mode); setTime(saved.time); setRounds(saved.rounds); setExtra(saved.extra); setWeight(saved.weight); setNote(saved.note); setRx(saved.rx)
+          const saved = draft.state as { entries: ExerciseEntry[]; logs: typeof logs; visited: typeof visited; index: number; stage: typeof stage; entrySections: typeof entrySections; mode: typeof mode; time: string; rounds: string; extra: string; weight: string; note: string; rx: boolean; timerBase: number; timerStarted: number; running: boolean; checkpoints?: typeof checkpoints.current; finalOperation?: string; prescriptionDefaultsVersion?: number }
+          setEntries(!existing && !saved.prescriptionDefaultsVersion && !saved.finalOperation ? restoreLegacyDefaults(saved.entries, sections.flatMap(s => s.exercises)) : saved.entries.map(e => ({ ...e, sets: warmupsFirst(e.sets) }))); setLogs(saved.logs); setVisited(saved.visited); setIndex(Math.min(saved.index, sections.length - 1)); setStage(saved.stage); setEntrySections(saved.entrySections); setMode(saved.mode); setTime(saved.time); setRounds(saved.rounds); setExtra(saved.extra); setWeight(saved.weight); setNote(saved.note); setRx(saved.rx)
           storedElapsed.current = saved.timerBase || 0; started.current = saved.timerStarted || Date.now(); setElapsed(storedElapsed.current + (saved.running ? Math.max(0, Math.floor((Date.now() - started.current) / 1000)) : 0)); setRunning(saved.running); checkpoints.current = saved.checkpoints || {}; finalOperation.current = saved.finalOperation || null
           setDeviceStatus('Restored your workout from this device.')
         } else if (active) setDeviceStatus('Device saving ready.')
@@ -82,7 +83,7 @@ export function WorkoutRunner({ title, subtitle, sections, equipment = [], notes
   }, [sections, existing?.id])
   useEffect(() => {
     if (!ready || !draftId || stage === 'preview' || finalOperation.current) return
-    const state = { entries, logs, visited, index, stage, entrySections, mode, time, rounds, extra, weight, note, rx, timerBase: storedElapsed.current, timerStarted: started.current, running, checkpoints: checkpoints.current, finalOperation: finalOperation.current }
+    const state = { prescriptionDefaultsVersion: 1, entries, logs, visited, index, stage, entrySections, mode, time, rounds, extra, weight, note, rx, timerBase: storedElapsed.current, timerStarted: started.current, running, checkpoints: checkpoints.current, finalOperation: finalOperation.current }
     setDeviceStatus('Saving on device...')
     saveChain.current = saveChain.current.catch(() => {}).then(() => putLocal('drafts', { id: draftId, userId, updatedAt: new Date().toISOString(), title, state })).then(() => setDeviceStatus('Saved on this device. Press Done to sync the completed workout.')).catch(e => { setDeviceStatus(e.message); setError('Device saving failed. Keep this page open and save online before leaving.') })
   }, [ready, draftId, userId, title, entries, logs, visited, index, stage, entrySections, mode, time, rounds, extra, weight, note, rx, running])
@@ -214,7 +215,7 @@ export function WorkoutRunner({ title, subtitle, sections, equipment = [], notes
       <h1 className="ss-title">{section.title}</h1><p className="ss-label text-orange-300">Section {index + 1} of {sections.length}</p>
       <section className="ss-panel"><h2 className="ss-label mb-3">Instructions & Intent</h2><p className="whitespace-pre-wrap leading-relaxed text-zinc-300">{section.instructions || 'Follow the prescribed exercises below.'}</p></section>
       {!!section.equipment.length && <div className="flex flex-wrap gap-2">{section.equipment.map(e => <span className="ss-tag" key={e}>{e}</span>)}</div>}
-      <ExerciseSetLogger entries={visibleEntries()} onChange={updateVisible} excludeResultId={existing?.id} disabled={busy} collapsible compact instructions={Object.fromEntries(section.exercises.map(e => [e.id, e.instructions || '']))} groupLabels={Object.fromEntries(supersetGroups(section).flatMap(g => g.exercises.map(e => [e.id, g.label])))} />
+      <ExerciseSetLogger entries={visibleEntries()} onChange={updateVisible} excludeResultId={existing?.id} disabled={busy} collapsible compact definitions={section.exercises} recommendations={Object.fromEntries(section.exercises.map(e => [e.id, suggestions[section.rules.find(r => r.id === e.id || exerciseKey(r.label) === exerciseKey(e.label))?.id || '']]))} groupLabels={Object.fromEntries(supersetGroups(section).flatMap(g => g.exercises.map(e => [e.id, g.label])))} />
       {target.kind === 'plan' ? targetFields(section.rules) : section.rules.map(r => <div className="ss-panel" key={r.id}><p className="font-bold">{r.label} · {r.sets} × {r.reps}</p><p className="text-orange-300">{suggestions[r.id]?.text}</p><p className="mt-2 text-sm text-zinc-400">{suggestions[r.id]?.basis}</p></div>)}
       <details className="ss-panel"><summary className="ss-label min-h-11 cursor-pointer py-3">Rest timer</summary><RestTimer /></details>
       <p className="text-xs text-zinc-400">Entries save on this device as you work. Log & Next checks completed singles for PRs. Done saves the full result and progression, or queues it offline.</p>
@@ -225,7 +226,7 @@ export function WorkoutRunner({ title, subtitle, sections, equipment = [], notes
     {stage === 'review' && <>
       <h1 className="ss-title">Log and Review Workout</h1><p className="text-zinc-400">Check your results before committing. Section navigation does not mark individual sets complete.</p>
       <div className="flex flex-wrap gap-2">{sections.map((s, n) => <button key={s.id} type="button" className="ss-secondary" onClick={() => { changeSection(n); changeStage('active') }}>{s.title} · {visited[s.id] || 'Not reviewed'}</button>)}</div>
-      <ExerciseSetLogger entries={entries} onChange={setEntries} excludeResultId={existing?.id} disabled={busy} collapsible />
+      <ExerciseSetLogger entries={entries} onChange={setEntries} excludeResultId={existing?.id} disabled={busy} definitions={sections.flatMap(s => s.exercises)} collapsible />
       {target.kind === 'plan' && targetFields()}
       <section className="ss-panel space-y-3"><label className="block text-sm">Result type<select className="ss-field" value={mode} disabled={target.kind === 'wod'} onChange={e => setMode(e.target.value as typeof mode)}><option value="just_done">Mark completed</option><option value="time">Finish time</option><option value="amrap">Rounds + reps</option></select></label>
         {mode === 'time' && <label className="block text-sm">Finish time (mm:ss)<input className="ss-field" value={time} onChange={e => setTime(e.target.value)} placeholder="12:30" /></label>}
