@@ -3,6 +3,8 @@ export type ExerciseDefinition = {
   label: string;
   sets: number;
   reps: number | null;
+  /** Display-only range resolved from the authored prescription. */
+  rep_range?: string;
   instructions?: string;
   section?: string;
   superset?: string;

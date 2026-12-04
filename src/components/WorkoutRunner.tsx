@@ -8,20 +8,20 @@ import { entriesForSave, exerciseKey, validateEntries, type ExerciseEntry } from
 import { parseDuration, RECORDS, timeText, type ExerciseLog } from '@/lib/training'
 import { supersetGroups, type WorkoutSection } from '@/lib/workout-sections'
 import { loadingGuidance } from '@/lib/loading-guidance'
-import { createPrescribedEntry, warmupsFirst, restoreLegacyDefaults } from '@/lib/exercise-prescription'
+import { createPrescribedEntry, warmupsFirst, restoreLegacyDefaults, prescribedSummary } from '@/lib/exercise-prescription'
 import { ExerciseSetLogger } from './ExerciseSetLogger'
 import { ExerciseHelp } from './ExerciseHelp'
 import { RestTimer } from './RestTimer'
 import { PlanProgress } from './PlanProgress'
-import { setBaseline, feedbackGuidance, historySummary } from '@/lib/workout-performance'
+import { setBaseline, feedbackGuidance } from '@/lib/workout-performance'
 import type { PreviousExercise } from '@/lib/exercise-logging'
 import { allLocal, getLocal, putLocal, deleteLocal, setOfflineUser, syncQueue } from '@/lib/offline-store'
 
 type Existing = { id: string; completion_time_seconds: number | null; rounds: number | null; extra_reps: number | null; weight_used: string | null; notes: string | null; is_rx: boolean; exercise_entries?: ExerciseEntry[]; revision?: number; completed_at?: string; created_at?: string }
 type Target = { kind: 'plan'; planId: string; enrollmentId: string; sessionId: string; attempt: number } | { kind: 'wod'; workoutId: string; workoutType: string }
-type Props = { title: string; subtitle: string; sections: WorkoutSection[]; equipment?: string[]; notes?: string | null; estimatedMinutes?: number | null; target: Target; existing?: Existing | null; existingLogs?: ExerciseLog[]; suggestions?: Record<string, { text: string; basis: string }>; progress?: { completed: number; total: number }; nextUrl?: string; editable?: boolean; rest?: boolean; previewFooter?: ReactNode }
+type Props = { title: string; subtitle: string; sections: WorkoutSection[]; equipment?: string[]; notes?: string | null; estimatedMinutes?: number | null; target: Target; existing?: Existing | null; existingLogs?: ExerciseLog[]; suggestions?: Record<string, { text: string; basis: string }>; progress?: { completed: number; total: number }; nextUrl?: string; editable?: boolean; rest?: boolean; previewFooter?: ReactNode; previousPerformance?: PreviousExercise[] }
 type Outcome = 'hard' | 'comfortable' | 'missed'
-export function WorkoutRunner({ title, subtitle, sections, equipment = [], notes, estimatedMinutes, target, existing, existingLogs = [], suggestions = {}, progress, nextUrl, editable = true, rest = false, previewFooter }: Props) {
+export function WorkoutRunner({ title, subtitle, sections, equipment = [], notes, estimatedMinutes, target, existing, existingLogs = [], suggestions = {}, progress, nextUrl, editable = true, rest = false, previewFooter, previousPerformance }: Props) {
   const router = useRouter()
   const [stage, setStage] = useState<'preview' | 'active' | 'review' | 'complete'>('preview')
   const [index, setIndex] = useState(0)
@@ -44,7 +44,6 @@ export function WorkoutRunner({ title, subtitle, sections, equipment = [], notes
   })
   const [entrySections, setEntrySections] = useState<Record<string, string>>(() => Object.fromEntries((existing?.exercise_entries || sections.flatMap(s => s.exercises)).map(e => [e.id, sections.find(s => s.exercises.some(d => d.id === e.id || exerciseKey(d.label) === exerciseKey(e.label)))?.id || sections[0].id])))
   const [userId, setUserId] = useState(''), [ready, setReady] = useState(false), [deviceStatus, setDeviceStatus] = useState('Checking device storage...')
-  const [previous, setPrevious] = useState<PreviousExercise[]>([])
   const [prMessage, setPrMessage] = useState('')
   const prDialog = useRef<HTMLDialogElement>(null)
   const checkpoints = useRef<Record<string, { operation: string; event: Record<string, unknown> }>>({})
@@ -75,12 +74,6 @@ export function WorkoutRunner({ title, subtitle, sections, equipment = [], notes
   // A new workout/result revision remounts this component.
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
-  useEffect(() => {
-    let active = true
-    const labels = [...new Set(sections.flatMap(s => [...s.exercises.map(e => e.label), ...s.rules.map(r => r.label)]))]
-    void createClient().rpc('previous_exercise_performance', { p_labels: labels, p_exclude: existing?.id || null }).then(({ data, error }) => { if (active) { setPrevious(data || []); if (error) setDeviceStatus('History could not load. Current entries remain editable.') } })
-    return () => { active = false }
-  }, [sections, existing?.id])
   useEffect(() => {
     if (!ready || !draftId || stage === 'preview' || finalOperation.current) return
     const state = { prescriptionDefaultsVersion: 1, entries, logs, visited, index, stage, entrySections, mode, time, rounds, extra, weight, note, rx, timerBase: storedElapsed.current, timerStarted: started.current, running, checkpoints: checkpoints.current, finalOperation: finalOperation.current }
@@ -187,7 +180,6 @@ export function WorkoutRunner({ title, subtitle, sections, equipment = [], notes
   function targetFields(sectionRules = rules) { return sectionRules.map(r => {
     const value = resolvedLog(r)
     return <div key={r.id} className="ss-panel space-y-3"><h3 className="font-bold">{r.label}</h3><p className="text-orange-300">{r.sets} × {r.reps} · {suggestions[r.id]?.text || 'Choose your load manually'}</p><p className="text-sm text-zinc-400">{suggestions[r.id]?.basis}</p>
-      {previous.find(p => p.label_key === exerciseKey(r.label)) && <div className="border-l-2 border-amber-400 p-3 text-sm text-zinc-100"><strong className="text-amber-200">Last time</strong><p>{historySummary(previous.find(p => p.label_key === exerciseKey(r.label))!)}</p><p className="text-zinc-300">{new Date(previous.find(p => p.label_key === exerciseKey(r.label))!.completed_at).toLocaleDateString()}</p></div>}
       {!suggestions[r.id]?.basis && <p className="text-sm text-zinc-100">Add your {RECORDS[r.record_key].label} record in <Link href="/profile#record-form" className="text-amber-200 underline">PR logging</Link>, or choose your load manually.</p>}
       {setBaseline(r, entries) && <p className="text-sm text-amber-200">Suggested actual-load baseline: {setBaseline(r, entries)!.value} {r.unit}, from {setBaseline(r, entries)!.count} completed working set(s) meeting {r.reps} reps. Confirm or override below.{!setBaseline(r, entries)!.complete && ' Fewer than the prescribed sets qualify; feedback defaults to Missed.'}</p>}
       <label className="block text-sm">Actual {RECORDS[r.record_key].kind === 'time' ? 'time (mm:ss)' : `load (${r.unit})`} used<input className="ss-field" value={value.value} onChange={e => setLogs(old => ({ ...old, [r.id]: { ...value, value: e.target.value } }))} placeholder="Optional actual result" /></label>
@@ -202,7 +194,7 @@ export function WorkoutRunner({ title, subtitle, sections, equipment = [], notes
     {stage === 'preview' && <>
       <h1 className="ss-title">{title}</h1><p className="text-zinc-400">{rest ? 'Scheduled rest' : `${sections.length} workout section${sections.length === 1 ? '' : 's'}`}{estimatedMinutes ? ` · About ${estimatedMinutes} minutes` : ''}{existing ? ' · Completed' : ''}</p>
       {!!equipmentList.length && <section><h2 className="ss-label mb-3">Required equipment{equipment.length ? ' (plan)' : ''}</h2><div className="flex flex-wrap gap-2">{equipmentList.map(e => <span className="ss-tag" key={e}>{e}</span>)}</div></section>}
-      {sections.map((s, n) => <section key={s.id} className="ss-panel space-y-4"><h2 className="ss-label flex gap-3"><span className="text-orange-400">{String(n + 1).padStart(2, '0')}</span>{s.title}</h2><p className="whitespace-pre-wrap leading-relaxed text-zinc-300">{s.instructions || 'Follow the exercise instructions below.'}</p>{supersetGroups(s).map((group, i) => <div className={group.label ? 'space-y-3 border-l-2 border-orange-500 pl-4' : 'space-y-3'} key={i}>{group.label && <h3 className="ss-label text-orange-300">{group.label}</h3>}{group.exercises.map(e => <div key={e.id} className="flex items-start justify-between gap-3"><div><h3 className="font-semibold">{e.label}</h3><p className="text-sm text-zinc-400">{e.sets} sets{e.reps != null ? ` × ${e.reps} reps` : ''}</p>{e.instructions && <p className="mt-1 text-sm text-zinc-300">{e.instructions}</p>}</div><ExerciseHelp label={e.label} /></div>)}</div>)}</section>)}
+      {sections.map((s, n) => <section key={s.id} className="ss-panel space-y-4"><h2 className="ss-label flex gap-3"><span className="text-orange-400">{String(n + 1).padStart(2, '0')}</span>{s.title}</h2><p className="whitespace-pre-wrap leading-relaxed text-zinc-300">{s.instructions || 'Follow the exercise instructions below.'}</p>{supersetGroups(s).map((group, i) => <div className={group.label ? 'space-y-3 border-l-2 border-orange-500 pl-4' : 'space-y-3'} key={i}>{group.label && <h3 className="ss-label text-orange-300">{group.label}</h3>}{group.exercises.map(e => <div key={e.id} className="flex items-start justify-between gap-3"><div><h3 className="font-semibold">{e.label}</h3><p className="text-sm text-zinc-400">{prescribedSummary(e)}</p>{e.instructions && <p className="mt-1 text-sm text-zinc-300">{e.instructions}</p>}</div><ExerciseHelp label={e.label} /></div>)}</div>)}</section>)}
       {notes && <details className="ss-panel"><summary className="min-h-11 cursor-pointer font-semibold">Workout notes</summary><p className="whitespace-pre-wrap leading-relaxed text-zinc-300">{notes}</p></details>}
       {rest ? <p className="ss-panel">Rest is part of your plan. No workout result is needed today.</p> : editable ? <button disabled={!ready || !userId} onClick={start} className="ss-primary w-full">{existing ? 'Review / Edit Saved Workout' : 'Start Workout'} →</button> : <p className="ss-panel">Logging is unavailable while this program is paused or archived. Your saved history remains available.</p>}
       {progress && <PlanProgress {...progress} />}
@@ -215,7 +207,7 @@ export function WorkoutRunner({ title, subtitle, sections, equipment = [], notes
       <h1 className="ss-title">{section.title}</h1><p className="ss-label text-orange-300">Section {index + 1} of {sections.length}</p>
       <section className="ss-panel"><h2 className="ss-label mb-3">Instructions & Intent</h2><p className="whitespace-pre-wrap leading-relaxed text-zinc-300">{section.instructions || 'Follow the prescribed exercises below.'}</p></section>
       {!!section.equipment.length && <div className="flex flex-wrap gap-2">{section.equipment.map(e => <span className="ss-tag" key={e}>{e}</span>)}</div>}
-      <ExerciseSetLogger entries={visibleEntries()} onChange={updateVisible} excludeResultId={existing?.id} disabled={busy} collapsible compact definitions={section.exercises} recommendations={Object.fromEntries(section.exercises.map(e => [e.id, suggestions[section.rules.find(r => r.id === e.id || exerciseKey(r.label) === exerciseKey(e.label))?.id || '']]))} groupLabels={Object.fromEntries(supersetGroups(section).flatMap(g => g.exercises.map(e => [e.id, g.label])))} />
+      <ExerciseSetLogger entries={visibleEntries()} onChange={updateVisible} previousPerformance={previousPerformance} excludeResultId={existing?.id} disabled={busy} collapsible compact definitions={section.exercises} recommendations={Object.fromEntries(section.exercises.map(e => [e.id, suggestions[section.rules.find(r => r.id === e.id || exerciseKey(r.label) === exerciseKey(e.label))?.id || '']]))} groupLabels={Object.fromEntries(supersetGroups(section).flatMap(g => g.exercises.map(e => [e.id, g.label])))} />
       {target.kind === 'plan' ? targetFields(section.rules) : section.rules.map(r => <div className="ss-panel" key={r.id}><p className="font-bold">{r.label} · {r.sets} × {r.reps}</p><p className="text-orange-300">{suggestions[r.id]?.text}</p><p className="mt-2 text-sm text-zinc-400">{suggestions[r.id]?.basis}</p></div>)}
       <details className="ss-panel"><summary className="ss-label min-h-11 cursor-pointer py-3">Rest timer</summary><RestTimer /></details>
       <p className="text-xs text-zinc-400">Entries save on this device as you work. Log & Next checks completed singles for PRs. Done saves the full result and progression, or queues it offline.</p>
@@ -226,7 +218,7 @@ export function WorkoutRunner({ title, subtitle, sections, equipment = [], notes
     {stage === 'review' && <>
       <h1 className="ss-title">Log and Review Workout</h1><p className="text-zinc-400">Check your results before committing. Section navigation does not mark individual sets complete.</p>
       <div className="flex flex-wrap gap-2">{sections.map((s, n) => <button key={s.id} type="button" className="ss-secondary" onClick={() => { changeSection(n); changeStage('active') }}>{s.title} · {visited[s.id] || 'Not reviewed'}</button>)}</div>
-      <ExerciseSetLogger entries={entries} onChange={setEntries} excludeResultId={existing?.id} disabled={busy} definitions={sections.flatMap(s => s.exercises)} collapsible />
+      <ExerciseSetLogger entries={entries} onChange={setEntries} previousPerformance={previousPerformance} excludeResultId={existing?.id} disabled={busy} definitions={sections.flatMap(s => s.exercises)} collapsible />
       {target.kind === 'plan' && targetFields()}
       <section className="ss-panel space-y-3"><label className="block text-sm">Result type<select className="ss-field" value={mode} disabled={target.kind === 'wod'} onChange={e => setMode(e.target.value as typeof mode)}><option value="just_done">Mark completed</option><option value="time">Finish time</option><option value="amrap">Rounds + reps</option></select></label>
         {mode === 'time' && <label className="block text-sm">Finish time (mm:ss)<input className="ss-field" value={time} onChange={e => setTime(e.target.value)} placeholder="12:30" /></label>}

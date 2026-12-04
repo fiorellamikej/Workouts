@@ -1,9 +1,9 @@
 import { allLocal, getLocal, putLocal, deleteLocal, offlineUser, setOfflineUser, syncQueue } from './offline-store.js';
-import { createPrescribedEntry, newWorkingSet, prescribedSummary, warmupsFirst, prependWarmup, restoreLegacyDefaults } from './exercise-prescription.js';
+import { createPrescribedEntry, newWorkingSet, prescribedSummary, warmupsFirst, prependWarmup, restoreLegacyDefaults, exerciseIdentity } from './exercise-prescription.js';
 import { workoutSections } from './workout-sections.js';
 import { exerciseKey, validateEntries } from './exercise-logging.js';
-import { suggestion, parseDuration, RECORDS } from './training.js';
-import { setBaseline, feedbackGuidance, historySummary } from './workout-performance.js';
+import { suggestion, parseDuration, RECORDS, timeText } from './training.js';
+import { setBaseline, feedbackGuidance, previousProgramPerformance, workingSets } from './workout-performance.js';
 const root = document.getElementById('content');
 const status = document.getElementById('status');
 let userId = '', pack = null;
@@ -210,7 +210,7 @@ async function openWorkout(session) {
         persist();
         await writeChain;
         const observed = new Date().toISOString(), resultId = state.finalOperation;
-        const localResult = { ...(existing || {}), session_id: session.id, id: resultId, completed_at: observed };
+        const localResult = { ...(existing || {}), session_id: session.id, id: resultId, completed_at: observed, exercise_entries: structuredClone(state.entries) };
         const updatedPack = { ...currentPack, localPending: [...new Set([...(currentPack.localPending || []), session.id])],
             results: [...currentPack.results.filter(r => r.session_id !== session.id), localResult],
             logs: [...currentPack.logs.filter(l => l.result_id !== existing?.id), ...logs.map(log => { const rule = rules.find(r => r.id === log.prescription_id); return { ...log, result_id: resultId, label: rule.label, record_key: rule.record_key, sets: rule.sets, reps: rule.reps, created_at: observed }; })],
@@ -244,6 +244,7 @@ async function openWorkout(session) {
         }
         root.append(node('pre', section.instructions));
         root.append(node('p', 'W = optional warm-up. Tap the row label to change type. Videos require internet.', 'sub'));
+        const priorPerformances = previousProgramPerformance(currentPack.sessions, currentPack.results, session.id);
         state.entries.filter(e => section.exercises.some(x => exerciseKey(x.label) === exerciseKey(e.label))).forEach(entry => {
             const panel = node('section', '', 'panel');
             panel.append(node('h3', entry.label));
@@ -254,9 +255,28 @@ async function openWorkout(session) {
                     panel.append(node('pre', definition.instructions));
             }
             entry.sets = warmupsFirst(entry.sets);
-            const previous = currentPack.history.find(h => h.label_key === exerciseKey(entry.label));
-            if (previous)
-                panel.append(node('p', `Last time: ${historySummary(previous)} · ${new Date(previous.completed_at).toLocaleDateString()}`, 'history'));
+            const previous = priorPerformances.find(h => exerciseIdentity(h.entry.label) === exerciseIdentity(entry.label));
+            const lastBox = node('section', '', 'last-performance');
+            lastBox.setAttribute('aria-label', `Last time: ${entry.label}`);
+            lastBox.append(node('h4', 'Last time'));
+            if (previous) {
+                lastBox.append(node('p', `${previous.source} · ${new Date(previous.completed_at).toLocaleDateString()}`));
+                if (previous.entry.duration_seconds)
+                    lastBox.append(node('p', `Time: ${timeText(previous.entry.duration_seconds)}`));
+                if (previous.entry.distance)
+                    lastBox.append(node('p', `Distance: ${previous.entry.distance} ${previous.entry.distance_unit}`));
+                const table = node('table'), head = node('thead'), header = node('tr'), body = node('tbody');
+                ['Set', 'Reps', 'Weight', 'RPE'].forEach(text => { const th = node('th', text); th.scope = 'col'; header.append(th); });
+                head.append(header);
+                table.append(head);
+                workingSets(previous.entry).filter(s => s.completed).forEach((set, n) => { const row = node('tr'); [String(n + 1), String(set.reps ?? 'Not logged'), set.weight == null ? 'Not logged' : `${set.weight} ${previous.entry.unit}`, String(set.rpe ?? 'Not logged')].forEach(text => row.append(node('td', text))); body.append(row); });
+                table.append(body);
+                if (body.childElementCount)
+                    lastBox.append(table);
+            }
+            else
+                lastBox.append(node('p', 'No previous completed matching exercise in this program run yet.'));
+            panel.append(lastBox);
             const rule = section.rules.find(r => exerciseKey(r.label) === exerciseKey(entry.label));
             if (rule) {
                 const resultOrder = new Set(currentPack.sessions.slice(0, currentPack.sessions.findIndex(s => s.id === session.id)).map(s => s.id));
@@ -284,6 +304,8 @@ async function openWorkout(session) {
                     input.min = key === 'rpe' ? '1' : '0';
                     input.max = key === 'rpe' ? '10' : key === 'reps' ? '10000' : '999999';
                     input.step = key === 'reps' ? '1' : 'any';
+                    if (key === 'reps' && set.set_type !== 'warmup')
+                        input.placeholder = definition?.rep_range || '';
                     input.setAttribute('aria-label', `${entry.label} row ${n + 1} ${key}`);
                     input.addEventListener('input', () => { set[key] = input.value === '' ? null : Number(input.value); persist(); });
                     row.append(input);

@@ -1,3 +1,4 @@
+import { previousProgramPerformance } from "@/lib/workout-performance";
 import { WorkoutRunner } from "@/components/WorkoutRunner";
 import { workoutSections, trainingProgress } from "@/lib/workout-sections";
 import {
@@ -209,6 +210,7 @@ export default async function PlanDetailPage({
                         target={{ kind: 'plan', planId: id, enrollmentId: enrollment.id, sessionId: session.id, attempt: selectedAttempt }}
                         existing={result}
                         existingLogs={resultLogs}
+                        previousPerformance={previousProgramPerformance(ordered, results, session.id)}
                         suggestions={Object.fromEntries(sectionRules.map(rule => [rule.id, suggestion(rule, records, logs.filter(log => earlierResults.has(log.result_id)))]))}
                         progress={workoutProgress}
                         nextUrl={nextSession ? `/plans/${id}?day=${nextSession.id}` : undefined}

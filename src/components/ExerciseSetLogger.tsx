@@ -8,9 +8,8 @@ import {
   type PreviousExercise,
 } from "@/lib/exercise-logging";
 import { ExerciseHelp } from "./ExerciseHelp";
-import { timeText } from "@/lib/training";
-import { workingSets } from "@/lib/workout-performance";
-import { prescribedSummary, newWorkingSet, prependWarmup, warmupsFirst } from '@/lib/exercise-prescription';
+import { LastPerformance } from './LastPerformance';
+import { exerciseIdentity, prescribedSummary, newWorkingSet, prependWarmup, warmupsFirst } from '@/lib/exercise-prescription';
 export function ExerciseSetLogger({
   entries,
   onChange,
@@ -22,6 +21,7 @@ export function ExerciseSetLogger({
   instructions = {},
   definitions = [],
   recommendations = {},
+  previousPerformance,
 }: {
   entries: ExerciseEntry[];
   onChange: (entries: ExerciseEntry[]) => void;
@@ -32,6 +32,7 @@ export function ExerciseSetLogger({
   groupLabels?: Record<string, string>;
   instructions?: Record<string, string>;
   definitions?: ExerciseDefinition[];
+  previousPerformance?: PreviousExercise[];
   recommendations?: Record<string, { text: string; basis: string } | undefined>;
 }) {
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
@@ -41,6 +42,7 @@ export function ExerciseSetLogger({
     entries.map((e) => e.label.trim()).filter(Boolean),
   );
   useEffect(() => {
+    if (previousPerformance !== undefined) return;
     let cancelled = false;
     const timer = setTimeout(async () => {
       const { data, error } = await createClient().rpc(
@@ -60,7 +62,7 @@ export function ExerciseSetLogger({
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [names, excludeResultId]);
+  }, [names, excludeResultId, previousPerformance]);
   const field =
     "w-full min-w-0 rounded-lg border border-zinc-700 bg-zinc-900 min-h-11 p-2 text-base";
   function patch(i: number, value: Partial<ExerciseEntry>) {
@@ -88,7 +90,7 @@ export function ExerciseSetLogger({
         const recommendation = recommendations[definition?.id || e.id];
         const orderedSets = warmupsFirst(e.sets);
         const isCollapsed = collapsible && !!collapsed[e.id];
-        const last = previous.find((p) => p.label_key === exerciseKey(e.label));
+        const last = (previousPerformance ?? previous).find(p => exerciseIdentity(p.entry.label) === exerciseIdentity(e.label));
         return (
           <fieldset
             disabled={disabled}
@@ -137,37 +139,7 @@ export function ExerciseSetLogger({
               </button>
             </div>
             </details>
-            {last ? (
-              <div className="rounded-lg bg-orange-950/30 p-2 text-xs text-orange-200">
-                <p>
-                  Last time · {new Date(last.completed_at).toLocaleDateString()}{" "}
-                  · {last.source}
-                </p>
-                {workingSets(last.entry).filter(s => s.completed).map((s, n) => (
-                  <span className="mr-3 inline-block" key={n}>
-                    Set {n + 1}: {s.reps ?? "N/A"} reps ·{" "}
-                    {s.weight == null ? "N/A" : `${s.weight} ${last.entry.unit}`}{" "}
-                    {s.rpe != null ? `· RPE ${s.rpe}` : ""}
-                    {s.completed ? " ✓" : ""}
-                  </span>
-                ))}
-                {last.entry.notes && <p>{last.entry.notes}</p>}
-                {last.entry.duration_seconds && (
-                  <p>{timeText(last.entry.duration_seconds)}</p>
-                )}
-                {last.entry.distance && (
-                  <p>
-                    {last.entry.distance} {last.entry.distance_unit}
-                  </p>
-                )}
-              </div>
-            ) : (
-              e.label && (
-                <p className="text-xs text-zinc-500">
-                  No previous set log for this exercise yet.
-                </p>
-              )
-            )}
+            <LastPerformance label={e.label} previous={last} scope={previousPerformance !== undefined ? 'this program run' : 'your workout history'} />
             <div className="border-b border-zinc-700 pb-3"><p className="mb-2 text-sm text-zinc-200">Warm-up (optional)</p><button type="button" className="ss-secondary text-amber-200" disabled={e.sets.length >= 50} onClick={() => patch(i, { sets: prependWarmup(e.sets) })}>+ Add warm-up set</button></div>
             {orderedSets.map((s, n) => (
               <div
@@ -185,6 +157,7 @@ export function ExerciseSetLogger({
                       min={k === "rpe" ? 1 : 0}
                       max={k === "rpe" ? 10 : k === "reps" ? 10000 : 999999}
                       step={k === "reps" ? 1 : "any"}
+                      placeholder={k === "reps" && s.set_type !== "warmup" ? definition?.rep_range : undefined}
                       value={s[k] ?? ""}
                       onChange={(v) =>
                         patch(i, {
